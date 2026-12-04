@@ -248,7 +248,10 @@ python imitate_episodes.py --task_name sim_handover_place_scripted --batch_size 
     --eval --temporal_agg --test_set ../test_targets.json --num_videos 3
 ```
 
-This writes `ckpts/$RUN/result_policy_best.json`, which should match `results/runs/$RUN/result_policy_best.json`.
+This writes `ckpts/$RUN/result_policy_best.json`; compare it with `results/runs/$RUN/result_policy_best.json`.
+Add `--eval_limit 4` for a quick check on the first 4 test cases (about 20 s per case on an M-series Mac).
+We checked this on a Mac for `act20_n100_s2`: the same stage and success in every case as on the cluster, and the
+final cube position within 3 mm (Apple GPU and NVIDIA GPU arithmetic differ slightly).
 Use the flags of that run (see step 3): for BC `--policy_class CNNMLP` without the ACT flags and without
 `--temporal_agg`, for ACT k = 1 `--chunk_size 1` without `--temporal_agg`.
 
