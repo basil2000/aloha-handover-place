@@ -261,6 +261,7 @@ def use_mujoco_renderer(env):
         return renderer.render()
 
     env.physics.render = render
+    return renderer
 
 
 def pick_cases(args, cases):
@@ -304,7 +305,7 @@ def run_model(args, out_dir):
     env = make_sim_env(TASK)
     env.task.render_cameras = ('top',)  # the only camera the models use
     max_timesteps = 600
-    use_mujoco_renderer(env)  # also needed without the window: under mjpython dm_control's renderer cannot start
+    renderer = use_mujoco_renderer(env)  # also needed without the window: under mjpython dm_control's renderer fails
     viewer = None if args.no_window else open_window(env)
     set_seed(1000)  # as in our tests
 
@@ -409,6 +410,12 @@ def run_model(args, out_dir):
             json.dump({'model': run, 'cases': records}, f, indent=1)
     if viewer is not None:
         viewer.close()
+    # free the off-screen OpenGL context now: on Linux (EGL) freeing it while Python shuts down prints an error
+    try:
+        renderer._mjr_context.free()
+        renderer._gl_context.free()
+    except Exception:
+        pass
 
 
 def run_teacher(args):
