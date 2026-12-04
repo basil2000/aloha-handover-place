@@ -104,6 +104,78 @@ class PickAndTransferPolicy(BasePolicy):
         ]
 
 
+class HandoverPlacePolicy(BasePolicy):
+    """
+    Left arm picks the cube, hands it to the right arm at the table center,
+    right arm places it in the target zone and releases.
+    Open-loop like the other scripted policies, except the place waypoints are re-planned once
+    (at place_replan_t) from the measured cube-in-gripper offset, so the cube lands centered in the zone.
+    """
+    place_replan_t = 400
+
+    def __call__(self, ts):
+        if self.step_count == self.place_replan_t:
+            self.replan_place(ts)
+        return super().__call__(ts)
+
+    def place_waypoints(self, cube_offset):
+        # cube_offset: cube center minus right mocap position while holding the cube
+        place_xyz = self.target_xyz + np.array([0, 0, 0.025]) - cube_offset # cube center 5 mm above resting height
+        return [
+            {"t": 450, "xyz": place_xyz + np.array([0, 0, 0.08]), "quat": self.place_quat.elements, "gripper": 0}, # above target
+            {"t": 500, "xyz": place_xyz, "quat": self.place_quat.elements, "gripper": 0}, # go down
+            {"t": 530, "xyz": place_xyz, "quat": self.place_quat.elements, "gripper": 1}, # open gripper
+            {"t": 570, "xyz": place_xyz + np.array([0, 0, 0.10]), "quat": self.place_quat.elements, "gripper": 1}, # lift away
+            {"t": 600, "xyz": place_xyz + np.array([0, 0, 0.10]), "quat": self.place_quat.elements, "gripper": 1}, # stay
+        ]
+
+    def replan_place(self, ts):
+        cube_xyz = np.array(ts.observation['env_state'][:3])
+        cube_offset = cube_xyz - ts.observation['mocap_pose_right'][:3]
+        self.right_trajectory = [w for w in self.right_trajectory if w['t'] <= self.place_replan_t] + self.place_waypoints(cube_offset)
+
+    def generate_trajectory(self, ts_first):
+        init_mocap_pose_right = ts_first.observation['mocap_pose_right']
+        init_mocap_pose_left = ts_first.observation['mocap_pose_left']
+
+        env_state = np.array(ts_first.observation['env_state'])
+        box_xyz = env_state[:3]
+        self.target_xyz = env_state[7:10]
+
+        gripper_pick_quat_left = Quaternion(init_mocap_pose_left[3:])
+        gripper_pick_quat_left = gripper_pick_quat_left * Quaternion(axis=[0.0, 1.0, 0.0], degrees=60)
+
+        meet_right_quat = Quaternion(axis=[1.0, 0.0, 0.0], degrees=90)
+        # point straight down, keeping the meet roll: the cube stays face-aligned and lands flat
+        # (a -60 deg pick-style pitch would set the cube down on an edge)
+        self.place_quat = Quaternion(init_mocap_pose_right[3:]) * Quaternion(axis=[0.0, 1.0, 0.0], degrees=-90) * meet_right_quat
+
+        meet_xyz = np.array([0, 0.5, 0.25])
+        lift_xyz = meet_xyz + np.array([0.1, 0, 0])
+
+        self.left_trajectory = [
+            {"t": 0, "xyz": init_mocap_pose_left[:3], "quat": init_mocap_pose_left[3:], "gripper": 0}, # sleep
+            {"t": 90, "xyz": box_xyz + np.array([0, 0, 0.08]), "quat": gripper_pick_quat_left.elements, "gripper": 1}, # approach the cube
+            {"t": 130, "xyz": box_xyz + np.array([0, 0, -0.015]), "quat": gripper_pick_quat_left.elements, "gripper": 1}, # go down
+            {"t": 170, "xyz": box_xyz + np.array([0, 0, -0.015]), "quat": gripper_pick_quat_left.elements, "gripper": 0}, # close gripper
+            {"t": 200, "xyz": meet_xyz + np.array([-0.05, 0, 0]), "quat": gripper_pick_quat_left.elements, "gripper": 0}, # approach meet position
+            {"t": 220, "xyz": meet_xyz, "quat": gripper_pick_quat_left.elements, "gripper": 0}, # move to meet position
+            {"t": 310, "xyz": meet_xyz, "quat": gripper_pick_quat_left.elements, "gripper": 1}, # open gripper
+            {"t": 360, "xyz": meet_xyz + np.array([-0.1, 0, 0]), "quat": gripper_pick_quat_left.elements, "gripper": 1}, # move to left
+            {"t": 420, "xyz": init_mocap_pose_left[:3], "quat": init_mocap_pose_left[3:], "gripper": 0}, # back to sleep pose
+            {"t": 600, "xyz": init_mocap_pose_left[:3], "quat": init_mocap_pose_left[3:], "gripper": 0}, # stay
+        ]
+
+        self.right_trajectory = [
+            {"t": 0, "xyz": init_mocap_pose_right[:3], "quat": init_mocap_pose_right[3:], "gripper": 0}, # sleep
+            {"t": 100, "xyz": meet_xyz + np.array([0.1, 0, -0.02]), "quat": meet_right_quat.elements, "gripper": 1}, # approach meet position
+            {"t": 260, "xyz": meet_xyz + np.array([-0.02, 0, -0.02]), "quat": meet_right_quat.elements, "gripper": 1}, # move to meet position
+            {"t": 310, "xyz": meet_xyz + np.array([-0.02, 0, -0.02]), "quat": meet_right_quat.elements, "gripper": 0}, # close gripper
+            {"t": 360, "xyz": lift_xyz, "quat": self.place_quat.elements, "gripper": 0}, # move right, rotate to place orientation
+            {"t": self.place_replan_t, "xyz": lift_xyz, "quat": self.place_quat.elements, "gripper": 0}, # hold still (offset measured here)
+        ] + self.place_waypoints(np.array([0, 0, -0.03])) # nominal offset, replaced at place_replan_t
+
+
 class InsertionPolicy(BasePolicy):
 
     def generate_trajectory(self, ts_first):

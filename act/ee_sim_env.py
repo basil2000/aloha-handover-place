@@ -8,7 +8,7 @@ from constants import PUPPET_GRIPPER_POSITION_UNNORMALIZE_FN
 from constants import PUPPET_GRIPPER_POSITION_NORMALIZE_FN
 from constants import PUPPET_GRIPPER_VELOCITY_NORMALIZE_FN
 
-from utils import sample_box_pose, sample_insertion_pose
+from utils import sample_box_pose, sample_insertion_pose, sample_left_box_pose, sample_target_pose, handover_place_reward
 from dm_control import mujoco
 from dm_control.rl import control
 from dm_control.suite import base
@@ -45,6 +45,12 @@ def make_ee_sim_env(task_name):
         xml_path = os.path.join(XML_DIR, f'bimanual_viperx_ee_insertion.xml')
         physics = mujoco.Physics.from_xml_path(xml_path)
         task = InsertionEETask(random=False)
+        env = control.Environment(physics, task, time_limit=20, control_timestep=DT,
+                                  n_sub_steps=None, flat_observation=False)
+    elif 'sim_handover_place' in task_name:
+        xml_path = os.path.join(XML_DIR, f'bimanual_viperx_ee_handover_place.xml')
+        physics = mujoco.Physics.from_xml_path(xml_path)
+        task = HandoverPlaceEETask(random=False)
         env = control.Environment(physics, task, time_limit=20, control_timestep=DT,
                                   n_sub_steps=None, flat_observation=False)
     else:
@@ -196,6 +202,33 @@ class TransferCubeEETask(BimanualViperXEETask):
         if touch_left_gripper and not touch_table: # successful transfer
             reward = 4
         return reward
+
+
+class HandoverPlaceEETask(BimanualViperXEETask):
+    def __init__(self, random=None, held_out=False):
+        super().__init__(random=random)
+        self.max_reward = 5
+        self.held_out = held_out # sample the target zone from the held-out region
+
+    def initialize_episode(self, physics):
+        """Sets the state of the environment at the start of each episode."""
+        self.initialize_robots(physics)
+        # randomize box position (left side) and target zone (right side)
+        cube_pose = sample_left_box_pose()
+        box_start_idx = physics.model.name2id('red_box_joint', 'joint')
+        np.copyto(physics.data.qpos[box_start_idx : box_start_idx + 7], cube_pose)
+        physics.named.model.body_pos['target_zone'] = sample_target_pose(self.held_out)
+
+        super().initialize_episode(physics)
+
+    @staticmethod
+    def get_env_state(physics):
+        # cube pose (7) + target zone xyz (3)
+        return np.concatenate([physics.data.qpos.copy()[16:], physics.named.model.body_pos['target_zone'].copy()])
+
+    def get_reward(self, physics):
+        env_state = self.get_env_state(physics)
+        return handover_place_reward(physics, env_state[:3], env_state[7:10])
 
 
 class InsertionEETask(BimanualViperXEETask):

@@ -1,7 +1,7 @@
 import pathlib
 
 ### Task parameters
-DATA_DIR = '<put your data dir here>'
+DATA_DIR = str(pathlib.Path(__file__).parent.parent.resolve() / 'data') # aloha_project/data
 SIM_TASK_CONFIGS = {
     'sim_transfer_cube_scripted':{
         'dataset_dir': DATA_DIR + '/sim_transfer_cube_scripted',
@@ -28,6 +28,14 @@ SIM_TASK_CONFIGS = {
         'dataset_dir': DATA_DIR + '/sim_insertion_human',
         'num_episodes': 50,
         'episode_len': 500,
+        'camera_names': ['top']
+    },
+
+    # left arm picks, hands over to right arm, right arm places cube in a random target zone
+    'sim_handover_place_scripted': {
+        'dataset_dir': DATA_DIR + '/sim_handover_place_scripted',
+        'num_episodes': 100,
+        'episode_len': 600,
         'camera_names': ['top']
     },
 }

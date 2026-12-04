@@ -122,8 +122,10 @@ def load_data(dataset_dir, num_episodes, camera_names, batch_size_train, batch_s
     # construct dataset and dataloader
     train_dataset = EpisodicDataset(train_indices, dataset_dir, camera_names, norm_stats)
     val_dataset = EpisodicDataset(val_indices, dataset_dir, camera_names, norm_stats)
-    train_dataloader = DataLoader(train_dataset, batch_size=batch_size_train, shuffle=True, pin_memory=True, num_workers=1, prefetch_factor=1)
-    val_dataloader = DataLoader(val_dataset, batch_size=batch_size_val, shuffle=True, pin_memory=True, num_workers=1, prefetch_factor=1)
+    # persistent_workers: keep the loader process alive across epochs (an epoch is only 1-10 batches here,
+    # so restarting the worker every epoch would dominate the run time)
+    train_dataloader = DataLoader(train_dataset, batch_size=batch_size_train, shuffle=True, pin_memory=True, num_workers=1, prefetch_factor=1, persistent_workers=True)
+    val_dataloader = DataLoader(val_dataset, batch_size=batch_size_val, shuffle=True, pin_memory=True, num_workers=1, prefetch_factor=1, persistent_workers=True)
 
     return train_dataloader, val_dataloader, norm_stats, train_dataset.is_sim
 
@@ -140,6 +142,66 @@ def sample_box_pose():
 
     cube_quat = np.array([1, 0, 0, 0])
     return np.concatenate([cube_position, cube_quat])
+
+### handover-and-place task
+# target zones with y in HELD_OUT_Y_RANGE are never used for training demos, only for generalization tests
+TARGET_X_RANGE = [0.05, 0.20]
+TARGET_Y_RANGE = [0.40, 0.60]
+HELD_OUT_Y_RANGE = [0.40, 0.45]
+TARGET_HALF_SIZE = 0.04 # 8x8 cm zone
+
+def sample_left_box_pose():
+    # mirror of sample_box_pose: cube spawns on the left arm's side
+    x_range = [-0.2, -0.05]
+    y_range = [0.4, 0.6]
+    z_range = [0.05, 0.05]
+
+    ranges = np.vstack([x_range, y_range, z_range])
+    cube_position = np.random.uniform(ranges[:, 0], ranges[:, 1])
+
+    cube_quat = np.array([1, 0, 0, 0])
+    return np.concatenate([cube_position, cube_quat])
+
+def sample_target_pose(held_out=False):
+    # returns xyz of the target zone center on the table (z = 0)
+    y_range = HELD_OUT_Y_RANGE if held_out else [HELD_OUT_Y_RANGE[1], TARGET_Y_RANGE[1]]
+    ranges = np.vstack([TARGET_X_RANGE, y_range, [0.0, 0.0]])
+    return np.random.uniform(ranges[:, 0], ranges[:, 1])
+
+def handover_place_reward(physics, cube_xyz, target_xyz):
+    """
+    Stage reward shared by the ee and joint space envs (max 5):
+    1 left touches cube, 2 left lifted it, 3 right touches it mid-air (handover attempt),
+    4 right holds it alone mid-air (handover done), 5 cube on table inside zone with both grippers released
+    """
+    all_contact_pairs = set()
+    for i_contact in range(physics.data.ncon):
+        name_geom_1 = physics.model.id2name(physics.data.contact[i_contact].geom1, 'geom')
+        name_geom_2 = physics.model.id2name(physics.data.contact[i_contact].geom2, 'geom')
+        all_contact_pairs.add((name_geom_1, name_geom_2))
+        all_contact_pairs.add((name_geom_2, name_geom_1))
+
+    def touch_arm(side):
+        return ("red_box", f"vx300s_{side}/10_left_gripper_finger") in all_contact_pairs or \
+               ("red_box", f"vx300s_{side}/10_right_gripper_finger") in all_contact_pairs
+
+    touch_left_gripper = touch_arm('left')
+    touch_right_gripper = touch_arm('right')
+    touch_table = ("red_box", "table") in all_contact_pairs
+    in_zone = np.all(np.abs(np.asarray(cube_xyz[:2]) - np.asarray(target_xyz[:2])) <= TARGET_HALF_SIZE)
+
+    reward = 0
+    if touch_left_gripper:
+        reward = 1
+    if touch_left_gripper and not touch_table: # lifted
+        reward = 2
+    if touch_right_gripper and not touch_table: # attempted handover
+        reward = 3
+    if touch_right_gripper and not touch_left_gripper and not touch_table: # successful handover
+        reward = 4
+    if touch_table and in_zone and not touch_left_gripper and not touch_right_gripper: # placed and released
+        reward = 5
+    return reward
 
 def sample_insertion_pose():
     # Peg

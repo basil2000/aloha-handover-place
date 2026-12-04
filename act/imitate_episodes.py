@@ -1,6 +1,7 @@
 import torch
 import numpy as np
 import os
+import json
 import pickle
 import argparse
 import matplotlib.pyplot as plt
@@ -11,12 +12,15 @@ from einops import rearrange
 from constants import DT
 from constants import PUPPET_GRIPPER_JOINT_OPEN
 from utils import load_data # data functions
-from utils import sample_box_pose, sample_insertion_pose # robot functions
+from utils import sample_box_pose, sample_insertion_pose, sample_left_box_pose, sample_target_pose # robot functions
 from utils import compute_dict_mean, set_seed, detach_dict # helper functions
 from policy import ACTPolicy, CNNMLPPolicy
 from visualize_episodes import save_videos
+from detr.main import get_device
 
 from sim_env import BOX_POSE
+
+DEVICE = get_device() # CUDA on the cluster, Apple GPU on the Mac
 
 import IPython
 e = IPython.embed
@@ -42,7 +46,8 @@ def main(args):
         from aloha_scripts.constants import TASK_CONFIGS
         task_config = TASK_CONFIGS[task_name]
     dataset_dir = task_config['dataset_dir']
-    num_episodes = task_config['num_episodes']
+    # --num_episodes N trains on the first N demos (episode_0 .. episode_{N-1}); default: all demos of the task
+    num_episodes = args['num_episodes'] or task_config['num_episodes']
     episode_len = task_config['episode_len']
     camera_names = task_config['camera_names']
 
@@ -85,14 +90,18 @@ def main(args):
         'seed': args['seed'],
         'temporal_agg': args['temporal_agg'],
         'camera_names': camera_names,
-        'real_robot': not is_sim
+        'real_robot': not is_sim,
+        'save_every': args['save_every'],
+        'test_set': args['test_set'],
+        'num_videos': args['num_videos'],
+        'eval_limit': args['eval_limit'],
     }
 
     if is_eval:
-        ckpt_names = [f'policy_best.ckpt']
+        ckpt_names = [args['ckpt_name']]
         results = []
         for ckpt_name in ckpt_names:
-            success_rate, avg_return = eval_bc(config, ckpt_name, save_episode=True)
+            success_rate, avg_return = eval_bc(config, ckpt_name, save_episode=args['num_videos'] > 0)
             results.append([ckpt_name, success_rate, avg_return])
 
         for ckpt_name, success_rate, avg_return in results:
@@ -144,7 +153,7 @@ def get_image(ts, camera_names):
         curr_image = rearrange(ts.observation['images'][cam_name], 'h w c -> c h w')
         curr_images.append(curr_image)
     curr_image = np.stack(curr_images, axis=0)
-    curr_image = torch.from_numpy(curr_image / 255.0).float().cuda().unsqueeze(0)
+    curr_image = torch.from_numpy(curr_image / 255.0).float().to(DEVICE).unsqueeze(0)
     return curr_image
 
 
@@ -165,9 +174,9 @@ def eval_bc(config, ckpt_name, save_episode=True):
     # load policy and stats
     ckpt_path = os.path.join(ckpt_dir, ckpt_name)
     policy = make_policy(policy_class, policy_config)
-    loading_status = policy.load_state_dict(torch.load(ckpt_path))
+    loading_status = policy.load_state_dict(torch.load(ckpt_path, map_location=DEVICE))
     print(loading_status)
-    policy.cuda()
+    policy.to(DEVICE)
     policy.eval()
     print(f'Loaded: {ckpt_path}')
     stats_path = os.path.join(ckpt_dir, f'dataset_stats.pkl')
@@ -195,16 +204,39 @@ def eval_bc(config, ckpt_name, save_episode=True):
 
     max_timesteps = int(max_timesteps * 1) # may increase for real-world tasks
 
-    num_rollouts = 50
+    # Fixed test set (TA feedback): the same cube start and target positions for every policy, incl. held-out targets.
+    # Without --test_set, positions are sampled at random as in the original code.
+    test_cases = None
+    if config['test_set'] is not None:
+        assert 'sim_handover_place' in task_name, '--test_set is only defined for the handover-and-place task'
+        with open(config['test_set']) as f:
+            test_cases = json.load(f)['cases']
+        num_rollouts = len(test_cases)
+    else:
+        num_rollouts = 50
+    if config['eval_limit']:
+        num_rollouts = min(num_rollouts, config['eval_limit'])
+    num_videos = config['num_videos'] if save_episode else 0
+
     episode_returns = []
     highest_rewards = []
+    rollout_records = []
     for rollout_id in range(num_rollouts):
         rollout_id += 0
+        save_this_video = rollout_id < num_videos
+        if not real_robot:
+            # render only the policy's cameras (+ the angled view when this rollout is saved as a video)
+            env.task.render_cameras = tuple(camera_names) + (('angle',) if save_this_video else ())
         ### set task
-        if 'sim_transfer_cube' in task_name:
+        if test_cases is not None:
+            case = test_cases[rollout_id]
+            BOX_POSE[0] = np.concatenate([case['cube_pose'], case['target_xyz']]) # used in sim reset
+        elif 'sim_transfer_cube' in task_name:
             BOX_POSE[0] = sample_box_pose() # used in sim reset
         elif 'sim_insertion' in task_name:
             BOX_POSE[0] = np.concatenate(sample_insertion_pose()) # used in sim reset
+        elif 'sim_handover_place' in task_name:
+            BOX_POSE[0] = np.concatenate([sample_left_box_pose(), sample_target_pose()]) # used in sim reset
 
         ts = env.reset()
 
@@ -216,9 +248,9 @@ def eval_bc(config, ckpt_name, save_episode=True):
 
         ### evaluation loop
         if temporal_agg:
-            all_time_actions = torch.zeros([max_timesteps, max_timesteps+num_queries, state_dim]).cuda()
+            all_time_actions = torch.zeros([max_timesteps, max_timesteps+num_queries, state_dim]).to(DEVICE)
 
-        qpos_history = torch.zeros((1, max_timesteps, state_dim)).cuda()
+        qpos_history = torch.zeros((1, max_timesteps, state_dim)).to(DEVICE)
         image_list = [] # for visualization
         qpos_list = []
         target_qpos_list = []
@@ -233,13 +265,14 @@ def eval_bc(config, ckpt_name, save_episode=True):
 
                 ### process previous timestep to get qpos and image_list
                 obs = ts.observation
-                if 'images' in obs:
-                    image_list.append(obs['images'])
-                else:
-                    image_list.append({'main': obs['image']})
+                if save_this_video: # frames are only needed for the saved videos (~0.5 GB per rollout otherwise)
+                    if 'images' in obs:
+                        image_list.append(obs['images'])
+                    else:
+                        image_list.append({'main': obs['image']})
                 qpos_numpy = np.array(obs['qpos'])
                 qpos = pre_process(qpos_numpy)
-                qpos = torch.from_numpy(qpos).float().cuda().unsqueeze(0)
+                qpos = torch.from_numpy(qpos).float().to(DEVICE).unsqueeze(0)
                 qpos_history[:, t] = qpos
                 curr_image = get_image(ts, camera_names)
 
@@ -255,7 +288,7 @@ def eval_bc(config, ckpt_name, save_episode=True):
                         k = 0.01
                         exp_weights = np.exp(-k * np.arange(len(actions_for_curr_step)))
                         exp_weights = exp_weights / exp_weights.sum()
-                        exp_weights = torch.from_numpy(exp_weights).cuda().unsqueeze(dim=1)
+                        exp_weights = torch.from_numpy(exp_weights).float().to(DEVICE).unsqueeze(dim=1) # float32: MPS has no float64
                         raw_action = (actions_for_curr_step * exp_weights).sum(dim=0, keepdim=True)
                     else:
                         raw_action = all_actions[:, t % query_frequency]
@@ -289,8 +322,29 @@ def eval_bc(config, ckpt_name, save_episode=True):
         highest_rewards.append(episode_highest_reward)
         print(f'Rollout {rollout_id}\n{episode_return=}, {episode_highest_reward=}, {env_max_reward=}, Success: {episode_highest_reward==env_max_reward}')
 
-        if save_episode:
+        if test_cases is not None:
+            # per-rollout record for the stage analysis: stages reached and where the cube ended up
+            env_state = env.task.get_env_state(env.physics)
+            cube_xy, target_xy = env_state[:2], env_state[7:9]
+            rollout_records.append({
+                'rollout': rollout_id,
+                'split': case['split'],
+                'target_xyz': [float(v) for v in case['target_xyz']],
+                'highest_stage': int(episode_highest_reward),
+                'final_stage': int(rewards[-1]),
+                'handover': bool(np.any(rewards == 4)), # right arm held the cube alone in mid-air at some step
+                'success': bool(episode_highest_reward == env_max_reward),
+                'final_cube_xy': [float(v) for v in cube_xy],
+                'place_error_cm': float(np.linalg.norm(cube_xy - target_xy) * 100),
+            })
+
+        if save_this_video:
             save_videos(image_list, DT, video_path=os.path.join(ckpt_dir, f'video{rollout_id}.mp4'))
+
+    if test_cases is not None:
+        result_name = 'result_' + ckpt_name.split('.')[0] + '.json'
+        write_test_set_results(rollout_records, config, ckpt_name, os.path.join(ckpt_dir, result_name))
+        num_rollouts = len(highest_rewards)
 
     success_rate = np.mean(np.array(highest_rewards) == env_max_reward)
     avg_return = np.mean(episode_returns)
@@ -313,9 +367,51 @@ def eval_bc(config, ckpt_name, save_episode=True):
     return success_rate, avg_return
 
 
+def write_test_set_results(records, config, ckpt_name, path):
+    """Summary metrics per split (train_region / held_out / all) + every rollout, as JSON for collect_results.py."""
+    def summarize(rs):
+        n = len(rs)
+        if n == 0:
+            return {'n': 0}
+        stage = np.array([r['highest_stage'] for r in rs])
+        handover = np.array([r['handover'] for r in rs])
+        success = np.array([r['success'] for r in rs])
+        error = np.array([r['place_error_cm'] for r in rs])
+        return {
+            'n': n,
+            'lift_rate': float(np.mean(stage >= 2)),
+            'handover_rate': float(np.mean(handover)),
+            # TA's metric: of the rollouts with a successful handover, how many placed the cube in the zone
+            'place_given_handover': float(np.mean(success[handover])) if handover.any() else None,
+            'success_rate': float(np.mean(success)),
+            'final_success_rate': float(np.mean([r['final_stage'] == 5 for r in rs])), # still placed at the last step
+            'stage_counts': {str(s): int(np.sum(stage == s)) for s in range(6)},
+            'median_place_error_cm_given_handover': float(np.median(error[handover])) if handover.any() else None,
+        }
+
+    splits = sorted({r['split'] for r in records})
+    out = {
+        'ckpt_dir': config['ckpt_dir'],
+        'ckpt_name': ckpt_name,
+        'policy_class': config['policy_class'],
+        'chunk_size': config['policy_config']['num_queries'],
+        'temporal_agg': bool(config['temporal_agg']),
+        'seed': config['seed'],
+        'test_set': config['test_set'],
+        'summary': {**{s: summarize([r for r in records if r['split'] == s]) for s in splits}, 'all': summarize(records)},
+        'rollouts': records,
+    }
+    with open(path, 'w') as f:
+        json.dump(out, f, indent=1)
+    for s, m in out['summary'].items():
+        print(f"[{s}] n={m['n']} lift={m.get('lift_rate')} handover={m.get('handover_rate')} "
+              f"place|handover={m.get('place_given_handover')} success={m.get('success_rate')}")
+    print(f'Saved test-set results to {path}')
+
+
 def forward_pass(data, policy):
     image_data, qpos_data, action_data, is_pad = data
-    image_data, qpos_data, action_data, is_pad = image_data.cuda(), qpos_data.cuda(), action_data.cuda(), is_pad.cuda()
+    image_data, qpos_data, action_data, is_pad = image_data.to(DEVICE), qpos_data.to(DEVICE), action_data.to(DEVICE), is_pad.to(DEVICE)
     return policy(qpos_data, image_data, action_data, is_pad) # TODO remove None
 
 
@@ -329,7 +425,7 @@ def train_bc(train_dataloader, val_dataloader, config):
     set_seed(seed)
 
     policy = make_policy(policy_class, policy_config)
-    policy.cuda()
+    policy.to(DEVICE)
     optimizer = make_optimizer(policy_class, policy)
 
     train_history = []
@@ -378,16 +474,17 @@ def train_bc(train_dataloader, val_dataloader, config):
         print(summary_string)
 
         if epoch % 100 == 0:
+            plot_history(train_history, validation_history, epoch, ckpt_dir, seed)
+        # periodic checkpoints are off by default (--save_every 0): an ACT checkpoint is ~335 MB
+        if config['save_every'] and epoch % config['save_every'] == 0:
             ckpt_path = os.path.join(ckpt_dir, f'policy_epoch_{epoch}_seed_{seed}.ckpt')
             torch.save(policy.state_dict(), ckpt_path)
-            plot_history(train_history, validation_history, epoch, ckpt_dir, seed)
 
     ckpt_path = os.path.join(ckpt_dir, f'policy_last.ckpt')
     torch.save(policy.state_dict(), ckpt_path)
 
+    # the best checkpoint is saved once, as policy_best.ckpt, by main()
     best_epoch, min_val_loss, best_state_dict = best_ckpt_info
-    ckpt_path = os.path.join(ckpt_dir, f'policy_epoch_{best_epoch}_seed_{seed}.ckpt')
-    torch.save(best_state_dict, ckpt_path)
     print(f'Training finished:\nSeed {seed}, val loss {min_val_loss:.6f} at epoch {best_epoch}')
 
     # save training curves
@@ -431,5 +528,13 @@ if __name__ == '__main__':
     parser.add_argument('--hidden_dim', action='store', type=int, help='hidden_dim', required=False)
     parser.add_argument('--dim_feedforward', action='store', type=int, help='dim_feedforward', required=False)
     parser.add_argument('--temporal_agg', action='store_true')
-    
+
+    # Group 21 experiment options
+    parser.add_argument('--num_episodes', type=int, default=None, help='train on the first N demos (default: all)')
+    parser.add_argument('--save_every', type=int, default=0, help='also save a checkpoint every N epochs (0 = only best + last)')
+    parser.add_argument('--ckpt_name', type=str, default='policy_best.ckpt', help='checkpoint to evaluate')
+    parser.add_argument('--test_set', type=str, default=None, help='JSON from make_test_set.py: fixed cube + target positions')
+    parser.add_argument('--num_videos', type=int, default=3, help='save videos of the first N evaluation rollouts')
+    parser.add_argument('--eval_limit', type=int, default=0, help='evaluate only the first N rollouts (quick tests)')
+
     main(vars(parser.parse_args()))

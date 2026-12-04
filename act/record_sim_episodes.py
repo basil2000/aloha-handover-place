@@ -8,7 +8,7 @@ import h5py
 from constants import PUPPET_GRIPPER_POSITION_NORMALIZE_FN, SIM_TASK_CONFIGS
 from ee_sim_env import make_ee_sim_env
 from sim_env import make_sim_env, BOX_POSE
-from scripted_policy import PickAndTransferPolicy, InsertionPolicy
+from scripted_policy import PickAndTransferPolicy, InsertionPolicy, HandoverPlacePolicy
 
 import IPython
 e = IPython.embed
@@ -39,12 +39,24 @@ def main(args):
         policy_cls = PickAndTransferPolicy
     elif task_name == 'sim_insertion_scripted':
         policy_cls = InsertionPolicy
+    elif task_name == 'sim_handover_place_scripted':
+        policy_cls = HandoverPlacePolicy
     else:
         raise NotImplementedError
 
+    # seed once so a run (or one Slurm array task) is reproducible; different seeds give different scenes
+    if args['seed'] is not None:
+        np.random.seed(args['seed'])
+    start_idx = args['start_idx']
+    max_attempts = 2 * num_episodes
+
     success = []
-    for episode_idx in range(num_episodes):
-        print(f'{episode_idx=}')
+    num_saved = 0
+    attempt = 0
+    while num_saved < num_episodes and attempt < max_attempts:
+        attempt += 1
+        episode_idx = start_idx + num_saved  # file index: failed attempts are not saved, so files stay contiguous
+        print(f'{episode_idx=} (attempt {attempt})')
         print('Rollout out EE space scripted policy')
         # setup the environment
         env = make_ee_sim_env(task_name)
@@ -119,6 +131,10 @@ def main(args):
 
         plt.close()
 
+        if not success[-1] and not args['keep_failed']:
+            print('Replay failed: not saving this demonstration, retrying with a new scene\n')
+            continue
+
         """
         For each timestep:
         observations
@@ -163,10 +179,11 @@ def main(args):
             obs = root.create_group('observations')
             image = obs.create_group('images')
             for cam_name in camera_names:
+                # gzip per frame: ~20 MB per episode instead of ~550 MB, and one frame still reads in ~2 ms
                 _ = image.create_dataset(cam_name, (max_timesteps, 480, 640, 3), dtype='uint8',
-                                         chunks=(1, 480, 640, 3), )
-            # compression='gzip',compression_opts=2,)
-            # compression=32001, compression_opts=(0, 0, 0, 0, 9, 1, 1), shuffle=False)
+                                         chunks=(1, 480, 640, 3),
+                                         compression='gzip' if args['compress'] else None,
+                                         compression_opts=4 if args['compress'] else None)
             qpos = obs.create_dataset('qpos', (max_timesteps, 14))
             qvel = obs.create_dataset('qvel', (max_timesteps, 14))
             action = root.create_dataset('action', (max_timesteps, 14))
@@ -174,9 +191,13 @@ def main(args):
             for name, array in data_dict.items():
                 root[name][...] = array
         print(f'Saving: {time.time() - t0:.1f} secs\n')
+        num_saved += 1
 
     print(f'Saved to {dataset_dir}')
     print(f'Success: {np.sum(success)} / {len(success)}')
+    print(f'Saved demonstrations: {num_saved} / {num_episodes} (episode_{start_idx} .. episode_{start_idx + num_saved - 1})')
+    if num_saved < num_episodes:
+        raise SystemExit(f'Only {num_saved} of {num_episodes} demonstrations succeeded within {max_attempts} attempts')
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
@@ -184,6 +205,10 @@ if __name__ == '__main__':
     parser.add_argument('--dataset_dir', action='store', type=str, help='dataset saving dir', required=True)
     parser.add_argument('--num_episodes', action='store', type=int, help='num_episodes', required=False)
     parser.add_argument('--onscreen_render', action='store_true')
-    
+    parser.add_argument('--seed', action='store', type=int, default=None, help='random seed for cube/target positions')
+    parser.add_argument('--start_idx', action='store', type=int, default=0, help='index of the first episode file')
+    parser.add_argument('--no_compress', dest='compress', action='store_false', help='store images uncompressed (old ~550 MB files)')
+    parser.add_argument('--keep_failed', action='store_true', help='also save demonstrations whose replay failed')
+
     main(vars(parser.parse_args()))
 

@@ -11,6 +11,7 @@ from constants import PUPPET_GRIPPER_POSITION_UNNORMALIZE_FN
 from constants import MASTER_GRIPPER_POSITION_NORMALIZE_FN
 from constants import PUPPET_GRIPPER_POSITION_NORMALIZE_FN
 from constants import PUPPET_GRIPPER_VELOCITY_NORMALIZE_FN
+from utils import handover_place_reward
 
 import IPython
 e = IPython.embed
@@ -47,13 +48,24 @@ def make_sim_env(task_name):
         task = InsertionTask(random=False)
         env = control.Environment(physics, task, time_limit=20, control_timestep=DT,
                                   n_sub_steps=None, flat_observation=False)
+    elif 'sim_handover_place' in task_name:
+        xml_path = os.path.join(XML_DIR, f'bimanual_viperx_handover_place.xml')
+        physics = mujoco.Physics.from_xml_path(xml_path)
+        task = HandoverPlaceTask(random=False)
+        env = control.Environment(physics, task, time_limit=20, control_timestep=DT,
+                                  n_sub_steps=None, flat_observation=False)
     else:
         raise NotImplementedError
     return env
 
 class BimanualViperXTask(base.Task):
+    # cameras rendered at every step (image name -> MuJoCo camera). Rendering is the slowest part of a step,
+    # so evaluation can set task.render_cameras to only the ones it needs.
+    CAMERA_IDS = {'top': 'top', 'angle': 'angle', 'vis': 'front_close'}
+
     def __init__(self, random=None):
         super().__init__(random=random)
+        self.render_cameras = ('top', 'angle', 'vis')
 
     def before_step(self, action, physics):
         left_arm_action = action[:6]
@@ -107,9 +119,8 @@ class BimanualViperXTask(base.Task):
         obs['qvel'] = self.get_qvel(physics)
         obs['env_state'] = self.get_env_state(physics)
         obs['images'] = dict()
-        obs['images']['top'] = physics.render(height=480, width=640, camera_id='top')
-        obs['images']['angle'] = physics.render(height=480, width=640, camera_id='angle')
-        obs['images']['vis'] = physics.render(height=480, width=640, camera_id='front_close')
+        for name in self.render_cameras:
+            obs['images'][name] = physics.render(height=480, width=640, camera_id=self.CAMERA_IDS[name])
 
         return obs
 
@@ -165,6 +176,33 @@ class TransferCubeTask(BimanualViperXTask):
         if touch_left_gripper and not touch_table: # successful transfer
             reward = 4
         return reward
+
+
+class HandoverPlaceTask(BimanualViperXTask):
+    def __init__(self, random=None):
+        super().__init__(random=random)
+        self.max_reward = 5
+
+    def initialize_episode(self, physics):
+        """Sets the state of the environment at the start of each episode."""
+        # TODO Notice: this function does not randomize the env configuration. Instead, set BOX_POSE from outside
+        # BOX_POSE[0] = cube pose (7) + target zone xyz (3)
+        with physics.reset_context():
+            physics.named.data.qpos[:16] = START_ARM_POSE
+            np.copyto(physics.data.ctrl, START_ARM_POSE)
+            assert BOX_POSE[0] is not None
+            physics.named.data.qpos[-7:] = BOX_POSE[0][:7]
+            physics.named.model.body_pos['target_zone'] = BOX_POSE[0][7:10]
+        super().initialize_episode(physics)
+
+    @staticmethod
+    def get_env_state(physics):
+        # cube pose (7) + target zone xyz (3)
+        return np.concatenate([physics.data.qpos.copy()[16:], physics.named.model.body_pos['target_zone'].copy()])
+
+    def get_reward(self, physics):
+        env_state = self.get_env_state(physics)
+        return handover_place_reward(physics, env_state[:3], env_state[7:10])
 
 
 class InsertionTask(BimanualViperXTask):
