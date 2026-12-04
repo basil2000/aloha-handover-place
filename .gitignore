@@ -1,0 +1,15 @@
+# Created when you run the code (too large for git)
+data/
+ckpts/
+ckpts_test/
+logs/
+videos/
+.venv/
+*.ckpt
+*.hdf5
+*.mp4
+
+__pycache__/
+*.py[cod]
+*.egg-info/
+.DS_Store
