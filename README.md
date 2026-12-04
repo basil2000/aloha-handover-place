@@ -82,9 +82,11 @@ The same without the menu, e.g. for a server without a screen:
 ./start.sh --help                                          # all options
 ```
 
-Tested on macOS 26 (Apple Silicon) and Linux. On Windows, run it inside
-[WSL2](https://learn.microsoft.com/windows/wsl/install) (Ubuntu). A GPU is not needed to run the models; on an
-M-series Mac one test case takes about 20 seconds.
+Tested on macOS 26 (Apple Silicon, with the 3D window) and on Linux without a window (`--no_window`, on the
+Zaratan cluster). On Windows, run it inside [WSL2](https://learn.microsoft.com/windows/wsl/install) (Ubuntu).
+A GPU is not needed to run the models: one test case takes about 20 seconds on an M-series Mac and about 3 minutes
+on a cluster CPU node. If your compute nodes have no internet, run the command once on a login node to download
+the model (or download it from the release page into `ckpts/<run>/policy_best.ckpt`); it is reused after that.
 
 ## Submission info
 
