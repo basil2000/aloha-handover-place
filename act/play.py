@@ -304,10 +304,8 @@ def run_model(args, out_dir):
     env = make_sim_env(TASK)
     env.task.render_cameras = ('top',)  # the only camera the models use
     max_timesteps = 600
-    viewer = None
-    if not args.no_window:
-        use_mujoco_renderer(env)
-        viewer = open_window(env)
+    use_mujoco_renderer(env)  # also needed without the window: under mjpython dm_control's renderer cannot start
+    viewer = None if args.no_window else open_window(env)
     set_seed(1000)  # as in our tests
 
     records = []

@@ -21,6 +21,9 @@ if [ ! -f .venv/.setup_done ]; then
 fi
 
 cd act
+if [ "$(uname -s)" = Linux ] && [ -z "$DISPLAY" ] && [ -z "$WAYLAND_DISPLAY" ]; then
+    export MUJOCO_GL=${MUJOCO_GL:-egl}       # no screen: render off-screen (use with --no_window)
+fi
 if [ "$(uname -s)" = Darwin ]; then
     exec ../.venv/bin/mjpython play.py "$@"    # macOS needs mjpython for the 3D window
 else
