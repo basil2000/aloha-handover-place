@@ -3,7 +3,10 @@
 set -e
 cd "$(dirname "$0")"
 
-command -v uv >/dev/null || brew install uv
+if ! command -v uv >/dev/null; then
+    curl -LsSf https://astral.sh/uv/install.sh | sh   # installs uv to ~/.local/bin
+    export PATH="$HOME/.local/bin:$PATH"
+fi
 uv venv --python 3.10 .venv
 source .venv/bin/activate
 uv pip install -r requirements.txt   # pinned versions we used

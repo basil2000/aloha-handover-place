@@ -2,6 +2,8 @@
 data/
 ckpts/
 ckpts_test/
+outputs/
+.env_linux/
 logs/
 videos/
 .venv/

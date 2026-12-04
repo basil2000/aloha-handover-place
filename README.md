@@ -28,18 +28,78 @@ Chunk size matters more than the amount of data: k = 80 and k = 100 already reac
 demos, while BC and k = 20 stay low even with 100. With only 10 demos the best average is 38% (ACT k = 100). Targets in the unseen
 area work only close to its edge (83% at 0.5 cm past the edge, 2% at 2.5 cm).
 
+## Quick start: watch a trained model
+
+```bash
+git clone https://github.com/basil2000/aloha-handover-place.git
+cd aloha-handover-place
+./start.sh
+```
+
+The first run sets up a Python environment in `.venv` by itself (a few minutes; it installs
+[uv](https://docs.astral.sh/uv/) if needed, then PyTorch, MuJoCo and the rest of `requirements.txt`). Then a menu
+asks what to run:
+
+```
+What do you want to run?
+  1) Watch the scripted teacher (the "expert" that recorded the training demos)
+  2) Run one of our trained models (BC or ACT)
+
+Trained models (success rate in our test on the cluster: seen area / unseen area):
+   ...
+  49) ACT k=100  100 demos  seed 0   100.0% /  26.0%   <- a good one to start with
+   ...
+Select a model number [49]:
+
+Which test cases? The cube always starts at the same spot; the green target zone moves.
+  1) Seen area    2) Unseen area    3) Both areas    4) All 100 test cases    5) One test case by number
+```
+
+The chosen model is downloaded once from the [`checkpoints` release](https://github.com/basil2000/aloha-handover-place/releases/tag/checkpoints)
+into `ckpts/`, and a 3D window opens where the arms move live (left drag rotates, right drag pans, scroll zooms).
+The terminal prints each stage as it happens and the result of every case, next to the result of the same case in
+our cluster test:
+
+```
+Case 1/3: test case 24, seen area, target zone center (18.5, 51.7) cm
+   t =  3.8 s   stage 1: left gripper touched the cube
+   t =  4.4 s   stage 2: cube lifted
+   t =  6.3 s   stage 3: right gripper touched it (handover started)
+   t =  6.3 s   stage 4: handover done, right arm holds the cube
+   t = 10.6 s   stage 5: cube placed in the zone and released
+   => SUCCESS. Cube ended 0.5 cm from the zone center (zone is 8 x 8 cm). Our cluster test of this case: success.
+```
+
+Everything is saved in `outputs/<date>_<model>/`: `log.txt` (the terminal output), `results.json` (one entry per
+case) and a video per case (angled view next to the overhead camera image the model sees).
+
+The same without the menu, e.g. for a server without a screen:
+
+```bash
+./start.sh --model act100_n100_s0 --cases seen --num 3
+./start.sh --model bc_n100_s1 --cases all --no_window      # our full 100-case test, no window
+./start.sh --teacher --num 2                               # watch the scripted teacher
+./start.sh --help                                          # all options
+```
+
+Tested on macOS 26 (Apple Silicon) and Linux. On Windows, run it inside
+[WSL2](https://learn.microsoft.com/windows/wsl/install) (Ubuntu). A GPU is not needed to run the models; on an
+M-series Mac one test case takes about 20 seconds.
+
 ## Submission info
 
 ```
 Public GitHub repository:     https://github.com/basil2000/aloha-handover-place
 Final commit hash or release tag: v1.0  (commit hash: see the release page)
-Setup and reproduction instructions: this README, sections "Setup" and "Reproducing the results"
+Setup and reproduction instructions: this README ("Quick start", "Setup", "Reproducing the results")
 ```
 
 ## What is in this repository
 
 ```
+start.sh              one command to try it: sets up the environment, then the menu in act/play.py
 act/                  ACT code (from tonyzhaozh/act) with our handover-and-place task added
+  play.py             menu: pick the teacher or a trained model, watch it in 3D, logs and videos to outputs/
   assets/*handover_place.xml   scenes with the green target zone
   scripted_policy.py  scripted teacher (HandoverPlacePolicy) that records the demos
   ee_sim_env.py, sim_env.py    the new task and its 5-stage success check
@@ -86,7 +146,7 @@ shows every line we changed or added. In short:
 | `record_sim_episodes.py` | `--seed` and `--start_idx` so demos can be recorded as parallel jobs; compressed images; failed demos are not saved |
 | `imitate_episodes.py` | `--num_episodes N` (train on the first N demos), `--test_set` (fixed test cases), per-test-case results JSON with stage, success and final cube position, `--ckpt_name`, `--eval_limit`, `--num_videos` |
 | `detr/main.py` | Runs on CUDA, Apple MPS or CPU (the original needed CUDA) |
-| `make_test_set.py`, `collect_results.py`, `demo_video.py`, `live_viewer.py` | New scripts |
+| `make_test_set.py`, `collect_results.py`, `demo_video.py`, `live_viewer.py`, `play.py` | New scripts |
 
 Everything outside `act/` (Slurm scripts, setup, test set, analysis, results) is ours.
 
