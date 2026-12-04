@@ -222,11 +222,35 @@ Both give exactly the files in `results/summary/` and `results/figures/`.
 
 ## Model checkpoints
 
-<!-- TODO: fill in after checking which checkpoints still exist on the cluster -->
-Checkpoints of the 100-demo models are available at: **(link to be added)**.
+The best checkpoint (`policy_best.ckpt`, lowest validation loss) of 51 of the 96 models is attached to the
+[`checkpoints` release](https://github.com/basil2000/aloha-handover-place/releases/tag/checkpoints),
+one file per model named `<run>_policy_best.ckpt` (ACT about 336 MB, BC about 60 MB):
 
-To test a downloaded checkpoint, put `policy_best.ckpt` in `ckpts/<run>/` together with
-`results/runs/<run>/dataset_stats.pkl`, then run the test command from step 3 with the same flags as that run.
+- BC, ACT k = 1 and ACT k = 20: all 36 runs (10, 25, 50 and 100 demos, 3 seeds)
+- ACT k = 40, 50, 60, 80 and 100 with 100 demos: all 15 runs
+
+The other 45 runs (ACT k = 40 to 100 with 10, 25 or 50 demos, from `slurm/chunk_data.slurm`) were tested right
+after training and their model files were not kept; their full test results are in `results/runs/`, and they can
+be trained again with the same script.
+
+To test a checkpoint, e.g. ACT k = 100, 100 demos, seed 0:
+
+```bash
+RUN=act100_n100_s0
+mkdir -p ckpts/$RUN
+gh release download checkpoints -R basil2000/aloha-handover-place -p "${RUN}_policy_best.ckpt" -O ckpts/$RUN/policy_best.ckpt
+# (or download it from the release page in a browser)
+cp results/runs/$RUN/dataset_stats.pkl ckpts/$RUN/      # normalization stats saved during training
+cd act
+python imitate_episodes.py --task_name sim_handover_place_scripted --batch_size 8 --lr 1e-5 --num_epochs 2000 \
+    --seed 0 --num_episodes 100 --ckpt_dir ../ckpts/$RUN \
+    --policy_class ACT --chunk_size 100 --kl_weight 10 --hidden_dim 512 --dim_feedforward 3200 \
+    --eval --temporal_agg --test_set ../test_targets.json --num_videos 3
+```
+
+This writes `ckpts/$RUN/result_policy_best.json`, which should match `results/runs/$RUN/result_policy_best.json`.
+Use the flags of that run (see step 3): for BC `--policy_class CNNMLP` without the ACT flags and without
+`--temporal_agg`, for ACT k = 1 `--chunk_size 1` without `--temporal_agg`.
 
 ## References
 

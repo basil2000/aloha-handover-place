@@ -1,19 +1,19 @@
 # Python 3.10. Install with:  uv pip install -r requirements.txt && uv pip install -e act/detr
-# (or plain pip). These are the versions we ran with.
+# (or plain pip). These are the exact versions on the cluster where all models were trained and tested.
 torch==2.14.1
 torchvision==0.29.2
 mujoco==2.3.7
 dm_control==1.0.14
 numpy==2.2.6
-opencv-python-headless==5.0.0.93
+opencv-python-headless==5.1.0.95
 matplotlib==3.10.9
 einops==0.8.2
 h5py==3.16.0
 pyquaternion==0.9.9
-pyyaml==6.0.3
+pyyaml==6.0.4
 rospkg==1.6.3
 pexpect==4.9.0
-packaging==26.3
+packaging==26.4
 ipython==8.39.0
 tensorboard==2.21.0
 tqdm==4.70.1
