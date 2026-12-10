@@ -109,7 +109,7 @@ act/                  ACT code (from tonyzhaozh/act) with our handover-and-place
   imitate_episodes.py          trains and tests BC / ACT
   make_test_set.py    builds test_targets.json
   collect_results.py  results tables (CSV) and plots from all runs
-  demo_video.py, live_viewer.py  videos and an interactive 3D viewer of the teacher
+  live_viewer.py      interactive 3D viewer of the scripted teacher (used by start.sh)
 slurm/                the exact Slurm job arrays we ran on the Zaratan cluster
 setup_mac.sh          environment setup on macOS (Apple Silicon)
 setup_zaratan.sh      environment setup on a Linux cluster (CUDA)
@@ -148,7 +148,7 @@ shows every line we changed or added. In short:
 | `record_sim_episodes.py` | `--seed` and `--start_idx` so demos can be recorded as parallel jobs; compressed images; failed demos are not saved |
 | `imitate_episodes.py` | `--num_episodes N` (train on the first N demos), `--test_set` (fixed test cases), per-test-case results JSON with stage, success and final cube position, `--ckpt_name`, `--eval_limit`, `--num_videos` |
 | `detr/main.py` | Runs on CUDA, Apple MPS or CPU (the original needed CUDA) |
-| `make_test_set.py`, `collect_results.py`, `demo_video.py`, `live_viewer.py`, `play.py` | New scripts |
+| `make_test_set.py`, `collect_results.py`, `live_viewer.py`, `play.py` | New scripts |
 
 Everything outside `act/` (Slurm scripts, setup, test set, analysis, results) is ours.
 

@@ -418,7 +418,7 @@ def run_model(args, out_dir):
 
 def run_teacher(args):
     if args.no_window:
-        print('The teacher is shown in the 3D window. For videos without a window use: python demo_video.py')
+        print('The teacher is only shown in the 3D window, so it cannot run with --no_window.')
         return
     import live_viewer
     print('The teacher reads the exact cube and target positions from the simulator and follows waypoints.')

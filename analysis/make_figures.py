@@ -4,7 +4,6 @@ Makes the figures used in the final presentation and report, and prints the main
 Reads   results/runs/<method>_n<demos>_s<seed>/result_policy_best.json   (one file per trained model)
 Writes  results/figures/main_comparison.png    success with 100 demos, seen vs. unseen area, all methods
         results/figures/data_grid.png          success in the seen area for every method and number of demos
-        results/figures/data_scaling.png       success in the seen area vs. number of demos (selected methods)
         results/figures/unseen_distance.png    success vs. how far the target is inside the unseen area
         results/figures/placement_scatter.png  where the cube ended up vs. the target, ACT k=20 vs. k=100
 
@@ -102,28 +101,6 @@ def data_grid(runs, out):
     plt.close(fig)
 
 
-def data_scaling(runs, out):
-    style(14)
-    fig, ax = plt.subplots(figsize=(6.4, 5.0))
-    for m, lab, c, mk, ls in [('bc', 'BC', GRAY, 'o', '--'), ('act1', 'ACT k=1', RED, 'o', '--'),
-                              ('act20', 'ACT k=20', '#7FB0E6', 'o', '-'), ('act40', 'ACT k=40', '#2F7FD0', 's', '-'),
-                              ('act100', 'ACT k=100', NAVY, '^', '-')]:
-        ax.plot(NUM_DEMOS, [rate(runs, m, n, SEEN)[0] for n in NUM_DEMOS], marker=mk, color=c, ls=ls, lw=2.6, ms=8,
-                label=lab)
-    ax.set_xscale('log')
-    ax.set_xticks(NUM_DEMOS)
-    ax.set_xticklabels(NUM_DEMOS)
-    ax.minorticks_off()
-    ax.set_xlabel('Number of demos')
-    ax.set_ylabel('Success rate, seen area (%)')
-    ax.set_ylim(-5, 105)
-    ax.set_title('Larger chunks need fewer demos')
-    ax.legend(frameon=False, fontsize=12, ncol=3, loc='upper center', bbox_to_anchor=(0.5, -0.18))
-    fig.tight_layout()
-    fig.savefig(os.path.join(out, 'data_scaling.png'), dpi=200)
-    plt.close(fig)
-
-
 def unseen_distance(runs, out):
     """Unseen targets of all large-chunk models with 100 demos, grouped by distance past the edge (y = 0.45 m)."""
     style()
@@ -213,7 +190,6 @@ if __name__ == '__main__':
     os.makedirs(args.out, exist_ok=True)
     main_comparison(args.runs, args.out)
     data_grid(args.runs, args.out)
-    data_scaling(args.runs, args.out)
     dist, dist_rate = unseen_distance(args.runs, args.out)
     placement_scatter(args.runs, args.out)
     print(f'Wrote figures to {args.out}\n')
