@@ -4,7 +4,7 @@ MSML642 (Robotics), Group 21, Fall 2026.
 
 A simulated two-arm ALOHA robot (MuJoCo) learns a three-stage task from demonstrations:
 the left arm picks up a red cube, hands it to the right arm in the middle of the table, and the right arm
-places it inside a green 8 × 8 cm target zone. The zone is at a new spot in every episode, so the policy has to
+places it inside a green 8 x 8 cm target zone. The zone is at a new spot in every episode, so the policy has to
 read the target position from the camera image.
 
 We compare Behavior Cloning (BC) with ACT (Action Chunking with Transformers) at chunk sizes k = 1, 20, 40, 50,
@@ -47,9 +47,9 @@ What do you want to run?
 
 Trained models (success rate in our test on the cluster: seen area / unseen area):
    ...
-  49) ACT k=100  100 demos  seed 0   100.0% /  26.0%   <- a good one to start with
+  94) ACT k=100  100 demos  seed 0   100.0% /  26.0%   <- a good one to start with
    ...
-Select a model number [49]:
+Select a model number [94]:
 
 Which test cases? The cube always starts at the same spot; the green target zone moves.
   1) Seen area    2) Unseen area    3) Both areas    4) All 100 test cases    5) One test case by number
@@ -140,8 +140,8 @@ shows every line we changed or added. In short:
 
 | File | Change |
 |---|---|
-| `assets/bimanual_viperx_ee_handover_place.xml`, `assets/bimanual_viperx_handover_place.xml` | New: copies of the cube scenes with an 8 × 8 cm green target zone (visual only); the cube starts on the left |
-| `utils.py` | Cube and target sampling: seen area y ∈ [0.45, 0.60] m, unseen area y ∈ [0.40, 0.45] m (never in demos); 5-stage reward |
+| `assets/bimanual_viperx_ee_handover_place.xml`, `assets/bimanual_viperx_handover_place.xml` | New: copies of the cube scenes with an 8 x 8 cm green target zone (visual only); the cube starts on the left |
+| `utils.py` | Cube and target sampling: seen area y in [0.45, 0.60] m, unseen area y in [0.40, 0.45] m (never in demos); 5-stage reward |
 | `ee_sim_env.py`, `sim_env.py` | New task `sim_handover_place_scripted` (end-effector and joint-space versions) |
 | `scripted_policy.py` | New scripted teacher `HandoverPlacePolicy`: waypoints for pick, handover and place; re-plans the place once at step 400 from the measured cube-in-gripper offset |
 | `constants.py` | Task config (600 steps = 12 s at 50 Hz); data folder = `data/` in this repository |
@@ -186,7 +186,7 @@ inside `act/`.
 The 100 demos are not in the repository (1.9 GB). They are recorded again by the scripted teacher; demo `i`
 uses random seed `1000 + i`, which fixes the cube start and the target position.
 
-On a Slurm cluster (100 parallel jobs, about 5 minutes each on a CPU node):
+On a Slurm cluster (100 parallel jobs, 3 to 7 minutes each on a CPU node):
 
 ```bash
 mkdir -p logs
@@ -205,7 +205,7 @@ cd ..
 ```
 
 Result: `data/sim_handover_place_scripted/episode_0.hdf5 ... episode_99.hdf5`. Each file holds 600 steps of
-the overhead camera image (480 × 640), the 14 joint positions and velocities, and the 14 teacher actions
+the overhead camera image (480 x 640), the 14 joint positions and velocities, and the 14 teacher actions
 (joint targets). All 100 teacher runs succeeded.
 
 ### 2. Test set
@@ -230,8 +230,8 @@ sbatch -A <your_account> slurm/chunk_data.slurm   # 45 runs: ACT k=40/50/60/80/1
 sbatch -A <your_account> slurm/eval_last.slurm    # tests policy_last.ckpt of the 36 runs in train.slurm (optional)
 ```
 
-The task-number-to-run mapping is written at the top of each script. One run took 10 to 40 minutes on an
-H100. `chunk_data.slurm` deletes its model files after testing to save storage; only the results are kept.
+The task-number-to-run mapping is written at the top of each script. One run (training and testing) took 17 to 50
+minutes on an H100. `chunk_data.slurm` keeps only the best checkpoint of each run.
 
 One run without Slurm, e.g. ACT with chunk size 100, 50 demos, seed 2:
 
@@ -268,32 +268,35 @@ Both give exactly the files in `results/summary/` and `results/figures/`.
 | Setting | Value |
 |---|---|
 | Simulator | MuJoCo 2.3.7 + dm_control, two ViperX 6-DoF arms with grippers, 50 Hz control (20 ms steps), 600 steps per episode (12 s) |
-| Observation | overhead camera image 480 × 640 + 14 joint positions |
+| Observation | overhead camera image 480 x 640 + 14 joint positions |
 | Action | 14 joint position targets (6 joints + gripper per arm), normalized with the training data mean and std |
-| Demos | scripted teacher, 100 demos, seed `1000 + i` for demo `i`; cube start x ∈ [−0.20, −0.05] m, y ∈ [0.40, 0.60] m; target center x ∈ [0.05, 0.20] m, y ∈ [0.45, 0.60] m (seen area) |
+| Demos | scripted teacher, 100 demos, seed `1000 + i` for demo `i`; cube start x in [-0.20, -0.05] m, y in [0.40, 0.60] m; target center x in [0.05, 0.20] m, y in [0.45, 0.60] m (seen area) |
 | Data sizes | first 10, 25, 50 or 100 demos; 80/20 split by demo into training and validation (split fixed with seed 1) |
 | Seeds | 0, 1, 2 (network initialization and batch order) |
 | Training | 2000 epochs, batch size 8, learning rate 1e-5, AdamW, weight decay 1e-4; best checkpoint by validation loss |
 | BC | `CNNMLP`: ResNet-18 image features + joint positions, MLP, one action per step, MSE loss |
 | ACT | Transformer CVAE, hidden size 512, feed-forward 3200, 4 encoder / 7 decoder layers, latent size 32, KL weight 10, L1 loss; chunk sizes 1, 20, 40, 50, 60, 80, 100 |
-| ACT at test time | temporal ensembling (new chunk every step, averaged with weights exp(−0.01 i)) for k ≥ 20; k = 1 has nothing to average |
-| Test set | `test_targets.json`: cube always at (−0.125, 0.5) m; 50 targets in the seen area (5 × 10 grid) and 50 in the unseen area y ∈ [0.40, 0.45] m (10 × 5 grid, never in the demos) |
-| Success | the cube is on the table inside the 8 × 8 cm zone with both grippers released (stage 5), reached at any step of the 600-step episode. The results also record the stage at the last step (`final_stage`); for the best models the two agree (e.g. ACT k = 100: 191 vs 191 of 300) |
+| ACT at test time | temporal ensembling (new chunk every step, averaged with weights exp(-0.01 i)) for k >= 20; k = 1 has nothing to average |
+| Test set | `test_targets.json`: cube always at (-0.125, 0.5) m; 50 targets in the seen area (5 x 10 grid) and 50 in the unseen area y in [0.40, 0.45] m (10 x 5 grid, never in the demos) |
+| Success | the cube is on the table inside the 8 x 8 cm zone with both grippers released (stage 5), reached at any step of the 600-step episode. The results also record the stage at the last step (`final_stage`); for the best models the two agree (e.g. ACT k = 100: 191 vs 191 of 300) |
 | Stages | 1 left gripper touches the cube, 2 cube lifted, 3 right gripper also touches it, 4 handover done (right holds it alone), 5 placed in the zone and released |
 | Hardware | demos on CPU nodes, training and testing on one NVIDIA H100 per run (UMD Zaratan) |
 
 ## Model checkpoints
 
-The best checkpoint (`policy_best.ckpt`, lowest validation loss) of 51 of the 96 models is attached to the
+The best checkpoint (`policy_best.ckpt`, lowest validation loss) of all 96 models is attached to the
 [`checkpoints` release](https://github.com/basil2000/aloha-handover-place/releases/tag/checkpoints),
-one file per model named `<run>_policy_best.ckpt` (ACT about 336 MB, BC about 60 MB):
+one file per model named `<run>_policy_best.ckpt` (ACT about 336 MB, BC about 60 MB, about 29 GB in total).
+`start.sh` downloads only the model you pick. To download all of them:
 
-- BC, ACT k = 1 and ACT k = 20: all 36 runs (10, 25, 50 and 100 demos, 3 seeds)
-- ACT k = 40, 50, 60, 80 and 100 with 100 demos: all 15 runs
+```bash
+gh release download checkpoints -R basil2000/aloha-handover-place -p "*.ckpt" -D downloaded_ckpts
+```
 
-The other 45 runs (ACT k = 40 to 100 with 10, 25 or 50 demos, from `slurm/chunk_data.slurm`) were tested right
-after training and their model files were not kept; their full test results are in `results/runs/`, and they can
-be trained again with the same script.
+The 45 runs from `slurm/chunk_data.slurm` (ACT k = 40 to 100 with 10, 25 or 50 demos) were first trained without
+keeping their model files. We trained them a second time with the same script, seeds and settings to keep the
+checkpoints, and the second training gave exactly the same test results on every test case (same stage, same
+success, same final cube position). So the results in `results/runs/` belong to the checkpoints in the release.
 
 To test a checkpoint, e.g. ACT k = 100, 100 demos, seed 0:
 
@@ -312,7 +315,7 @@ python imitate_episodes.py --task_name sim_handover_place_scripted --batch_size 
 
 This writes `ckpts/$RUN/result_policy_best.json`; compare it with `results/runs/$RUN/result_policy_best.json`.
 Add `--eval_limit 4` for a quick check on the first 4 test cases (about 20 s per case on an M-series Mac).
-We checked this on a Mac for `act20_n100_s2`: the same stage and success in every case as on the cluster, and the
+We checked this on a Mac for `act20_n100_s2` on the first 4 test cases: the same stage and success in each case as on the cluster, and the
 final cube position within 3 mm (Apple GPU and NVIDIA GPU arithmetic differ slightly).
 Use the flags of that run (see step 3): for BC `--policy_class CNNMLP` without the ACT flags and without
 `--temporal_agg`, for ACT k = 1 `--chunk_size 1` without `--temporal_agg`.

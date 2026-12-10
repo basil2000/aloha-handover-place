@@ -2,8 +2,8 @@
 # Data-size experiment for the larger ACT chunk sizes: chunk 40/50/60/80/100 x 10/25/50 demos x 3 seeds = 45 runs
 # (the 100-demo runs are in chunk_sweep.slurm). Each task trains one model and tests its best checkpoint.
 #
-# To save cluster storage, the model files stay on the GPU node's local disk while the job runs and are deleted
-# afterwards; only the results, training curves and test videos are copied to ckpts/<run>/.
+# The model is trained on the GPU node's local disk. Afterwards the best checkpoint (policy_best.ckpt), the
+# results, training curves and test videos are copied to ckpts/<run>/; the last checkpoint is not kept.
 #
 # Submit from the repository root:
 #   sbatch -A msml642-class slurm/chunk_data.slurm
@@ -29,7 +29,7 @@ CHUNK=${CHUNKS[$((i / 9))]}
 N=${NUM_DEMOS[$(((i / 3) % 3))]}
 SEED=$((i % 3))
 RUN=act${CHUNK}_n${N}_s${SEED}
-FINAL=../ckpts/$RUN
+FINAL=${CKPT_ROOT:-../ckpts}/$RUN
 LOCAL=${TMPDIR:-/tmp}/aloha_${SLURM_ARRAY_JOB_ID}_${i}/$RUN
 trap 'rm -rf "${TMPDIR:-/tmp}/aloha_${SLURM_ARRAY_JOB_ID}_${i}"' EXIT
 
@@ -48,5 +48,6 @@ python -u imitate_episodes.py $ARGS --eval --temporal_agg --test_set ../test_tar
 
 mkdir -p "$FINAL"
 find "$LOCAL" -maxdepth 1 -type f ! -name '*.ckpt' -exec cp {} "$FINAL"/ \;
-echo "Copied results to $FINAL (model files not kept): $(ls "$FINAL" | tr '\n' ' ')"
+cp "$LOCAL/policy_best.ckpt" "$FINAL/"
+echo "Copied best checkpoint and results to $FINAL: $(ls "$FINAL" | tr '\n' ' ')"
 echo "=== Done $(date)"

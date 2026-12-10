@@ -58,8 +58,6 @@ def catalog():
         if not m:
             continue
         method, n, seed = m.group(1), int(m.group(2)), int(m.group(3))
-        if not (method in ('bc', 'act1', 'act20') or n == 100):
-            continue  # these 45 models were tested on the cluster but their weights were not kept
         with open(os.path.join(RESULTS, run, 'result_policy_best.json')) as f:
             s = json.load(f)['summary']
         models.append(dict(run=run, method=method, n=n, seed=seed, seen=s['train_region']['success_rate'] * 100,
